@@ -1,0 +1,21 @@
+apiVersion: v2
+name: observability
+description: Observability stack for Delivery Platform (OpenTelemetry Collector, Prometheus, Grafana, Loki, Tempo)
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
+keywords:
+  - observability
+  - opentelemetry
+  - prometheus
+  - grafana
+  - loki
+  - tempo
+  - monitoring
+  - tracing
+  - logging
+maintainers:
+  - name: Platform Team
+    email: platform@example.com
+# Using standalone templates instead of subcharts for full control
+# dependencies: []

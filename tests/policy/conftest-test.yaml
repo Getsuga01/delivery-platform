@@ -1,0 +1,800 @@
+# Test cases for conftest policy validation
+# This file contains both positive (should pass) and negative (should fail) test cases
+
+# --- POSITIVE TEST CASES (should pass all policies) ---
+
+# Valid Deployment with all required labels and resource limits
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: valid-deployment
+  namespace: sample-app-dev
+  labels:
+    app.kubernetes.io/name: sample-app
+    app.kubernetes.io/version: "1.0.0"
+    app.kubernetes.io/component: backend
+    app.kubernetes.io/part-of: delivery-platform
+    app.kubernetes.io/managed-by: Helm
+    environment: dev
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sample-app
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sample-app
+        app.kubernetes.io/version: "1.0.0"
+        app.kubernetes.io/component: backend
+        app.kubernetes.io/part-of: delivery-platform
+        app.kubernetes.io/managed-by: Helm
+        environment: dev
+    spec:
+      containers:
+        - name: sample-app
+          image: nginx:1.25
+          ports:
+            - containerPort: 80
+          resources:
+            requests:
+              cpu: "10m"
+              memory: "16Mi"
+            limits:
+              cpu: "100m"
+              memory: "128Mi"
+
+---
+# Valid StatefulSet with all required labels and resource limits
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: valid-statefulset
+  namespace: sample-app-dev
+  labels:
+    app.kubernetes.io/name: sample-app
+    app.kubernetes.io/version: "1.0.0"
+    app.kubernetes.io/component: database
+    app.kubernetes.io/part-of: delivery-platform
+    app.kubernetes.io/managed-by: Helm
+spec:
+  serviceName: sample-app
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sample-app
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sample-app
+        app.kubernetes.io/version: "1.0.0"
+        app.kubernetes.io/component: database
+        app.kubernetes.io/part-of: delivery-platform
+        app.kubernetes.io/managed-by: Helm
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:15-alpine
+          ports:
+            - containerPort: 5432
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "1Gi"
+
+---
+# Valid Service with required labels
+apiVersion: v1
+kind: Service
+metadata:
+  name: valid-service
+  namespace: sample-app-dev
+  labels:
+    app.kubernetes.io/name: sample-app
+    app.kubernetes.io/version: "1.0.0"
+    app.kubernetes.io/component: backend
+    app.kubernetes.io/part-of: delivery-platform
+    app.kubernetes.io/managed-by: Helm
+spec:
+  selector:
+    app.kubernetes.io/name: sample-app
+  ports:
+    - port: 80
+      targetPort: 80
+
+---
+# Valid ConfigMap with required labels
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: valid-configmap
+  namespace: sample-app-dev
+  labels:
+    app.kubernetes.io/name: sample-app
+    app.kubernetes.io/version: "1.0.0"
+    app.kubernetes.io/component: backend
+    app.kubernetes.io/part-of: delivery-platform
+    app.kubernetes.io/managed-by: Helm
+data:
+  config.yaml: |
+    key: value
+
+---
+# Valid Secret with required labels
+apiVersion: v1
+kind: Secret
+metadata:
+  name: valid-secret
+  namespace: sample-app-dev
+  labels:
+    app.kubernetes.io/name: sample-app
+    app.kubernetes.io/version: "1.0.0"
+    app.kubernetes.io/component: backend
+    app.kubernetes.io/part-of: delivery-platform
+    app.kubernetes.io/managed-by: Helm
+type: Opaque
+stringData:
+  password: "secret123"
+
+---
+# Valid Ingress with required labels
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: valid-ingress
+  namespace: sample-app-dev
+  labels:
+    app.kubernetes.io/name: sample-app
+    app.kubernetes.io/version: "1.0.0"
+    app.kubernetes.io/component: backend
+    app.kubernetes.io/part-of: delivery-platform
+    app.kubernetes.io/managed-by: Helm
+  annotations:
+    nginx.ingress.kubernetes.io/rewrite-target: /
+spec:
+  rules:
+    - host: sample-app.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: valid-service
+                port:
+                  number: 80
+
+---
+# Valid CronJob with required labels and resource limits
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: valid-cronjob
+  namespace: sample-app-dev
+  labels:
+    app.kubernetes.io/name: sample-app
+    app.kubernetes.io/version: "1.0.0"
+    app.kubernetes.io/component: batch
+    app.kubernetes.io/part-of: delivery-platform
+    app.kubernetes.io/managed-by: Helm
+spec:
+  schedule: "0 * * * *"
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: sample-app
+            app.kubernetes.io/version: "1.0.0"
+            app.kubernetes.io/component: batch
+            app.kubernetes.io/part-of: delivery-platform
+            app.kubernetes.io/managed-by: Helm
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: batch-job
+              image: busybox:1.36
+              command: ["echo", "hello"]
+              resources:
+                requests:
+                  cpu: "10m"
+                  memory: "16Mi"
+                limits:
+                  cpu: "50m"
+                  memory: "64Mi"
+
+---
+# Valid Job with required labels and resource limits
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: valid-job
+  namespace: sample-app-dev
+  labels:
+    app.kubernetes.io/name: sample-app
+    app.kubernetes.io/version: "1.0.0"
+    app.kubernetes.io/component: batch
+    app.kubernetes.io/part-of: delivery-platform
+    app.kubernetes.io/managed-by: Helm
+spec:
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sample-app
+        app.kubernetes.io/version: "1.0.0"
+        app.kubernetes.io/component: batch
+        app.kubernetes.io/part-of: delivery-platform
+        app.kubernetes.io/managed-by: Helm
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: batch-job
+          image: busybox:1.36
+          command: ["echo", "hello"]
+          resources:
+            requests:
+              cpu: "10m"
+              memory: "16Mi"
+            limits:
+              cpu: "50m"
+              memory: "64Mi"
+
+---
+# Valid DaemonSet with required labels and resource limits
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: valid-daemonset
+  namespace: sample-app-dev
+  labels:
+    app.kubernetes.io/name: sample-app
+    app.kubernetes.io/version: "1.0.0"
+    app.kubernetes.io/component: agent
+    app.kubernetes.io/part-of: delivery-platform
+    app.kubernetes.io/managed-by: Helm
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sample-app
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sample-app
+        app.kubernetes.io/version: "1.0.0"
+        app.kubernetes.io/component: agent
+        app.kubernetes.io/part-of: delivery-platform
+        app.kubernetes.io/managed-by: Helm
+    spec:
+      containers:
+        - name: agent
+          image: fluent/fluent-bit:2.1
+          resources:
+            requests:
+              cpu: "10m"
+              memory: "16Mi"
+            limits:
+              cpu: "100m"
+              memory: "128Mi"
+
+---
+# Valid HorizontalPodAutoscaler with required labels
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: valid-hpa
+  namespace: sample-app-dev
+  labels:
+    app.kubernetes.io/name: sample-app
+    app.kubernetes.io/version: "1.0.0"
+    app.kubernetes.io/component: backend
+    app.kubernetes.io/part-of: delivery-platform
+    app.kubernetes.io/managed-by: Helm
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: valid-deployment
+  minReplicas: 1
+  maxReplicas: 3
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 80
+
+---
+# Valid PodDisruptionBudget with required labels
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: valid-pdb
+  namespace: sample-app-dev
+  labels:
+    app.kubernetes.io/name: sample-app
+    app.kubernetes.io/version: "1.0.0"
+    app.kubernetes.io/component: backend
+    app.kubernetes.io/part-of: delivery-platform
+    app.kubernetes.io/managed-by: Helm
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sample-app
+
+---
+# Valid Deployment with initContainer and proper resources
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: valid-deployment-with-init
+  namespace: sample-app-dev
+  labels:
+    app.kubernetes.io/name: sample-app
+    app.kubernetes.io/version: "1.0.0"
+    app.kubernetes.io/component: backend
+    app.kubernetes.io/part-of: delivery-platform
+    app.kubernetes.io/managed-by: Helm
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sample-app
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sample-app
+        app.kubernetes.io/version: "1.0.0"
+        app.kubernetes.io/component: backend
+        app.kubernetes.io/part-of: delivery-platform
+        app.kubernetes.io/managed-by: Helm
+    spec:
+      initContainers:
+        - name: init-db
+          image: busybox:1.36
+          command: ["sh", "-c", "echo 'initializing'"]
+          resources:
+            requests:
+              cpu: "10m"
+              memory: "16Mi"
+            limits:
+              cpu: "50m"
+              memory: "64Mi"
+      containers:
+        - name: sample-app
+          image: nginx:1.25
+          ports:
+            - containerPort: 80
+          resources:
+            requests:
+              cpu: "10m"
+              memory: "16Mi"
+            limits:
+              cpu: "100m"
+              memory: "128Mi"
+
+---
+# Valid Deployment with digest reference (should pass - immutable)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: valid-deployment-digest
+  namespace: sample-app-dev
+  labels:
+    app.kubernetes.io/name: sample-app
+    app.kubernetes.io/version: "1.0.0"
+    app.kubernetes.io/component: backend
+    app.kubernetes.io/part-of: delivery-platform
+    app.kubernetes.io/managed-by: Helm
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sample-app
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sample-app
+        app.kubernetes.io/version: "1.0.0"
+        app.kubernetes.io/component: backend
+        app.kubernetes.io/part-of: delivery-platform
+        app.kubernetes.io/managed-by: Helm
+    spec:
+      containers:
+        - name: sample-app
+          image: nginx@sha256:abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890
+          ports:
+            - containerPort: 80
+          resources:
+            requests:
+              cpu: "10m"
+              memory: "16Mi"
+            limits:
+              cpu: "100m"
+              memory: "128Mi"
+
+---
+# --- NEGATIVE TEST CASES (should fail policies) ---
+
+# Deployment missing resource limits (should fail require-limits)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: invalid-deployment-no-limits
+  namespace: sample-app-dev
+  labels:
+    app.kubernetes.io/name: sample-app
+    app.kubernetes.io/version: "1.0.0"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sample-app
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sample-app
+        app.kubernetes.io/version: "1.0.0"
+    spec:
+      containers:
+        - name: sample-app
+          image: nginx:1.25
+          ports:
+            - containerPort: 80
+          resources:
+            requests:
+              cpu: "10m"
+              memory: "16Mi"
+            # Missing limits!
+
+---
+# Deployment missing resource requests (should fail require-limits)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: invalid-deployment-no-requests
+  namespace: sample-app-dev
+  labels:
+    app.kubernetes.io/name: sample-app
+    app.kubernetes.io/version: "1.0.0"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sample-app
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sample-app
+        app.kubernetes.io/version: "1.0.0"
+    spec:
+      containers:
+        - name: sample-app
+          image: nginx:1.25
+          ports:
+            - containerPort: 80
+          resources:
+            limits:
+              cpu: "100m"
+              memory: "128Mi"
+            # Missing requests!
+
+---
+# Deployment missing required labels (should fail require-labels)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: invalid-deployment-no-labels
+  namespace: sample-app-dev
+  # Missing app.kubernetes.io/name and app.kubernetes.io/version labels
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: sample-app
+  template:
+    metadata:
+      labels:
+        app: sample-app
+    spec:
+      containers:
+        - name: sample-app
+          image: nginx:1.25
+          ports:
+            - containerPort: 80
+          resources:
+            requests:
+              cpu: "10m"
+              memory: "16Mi"
+            limits:
+              cpu: "100m"
+              memory: "128Mi"
+
+---
+# Deployment with 'latest' tag (should fail deny-latest-tag)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: invalid-deployment-latest-tag
+  namespace: sample-app-dev
+  labels:
+    app.kubernetes.io/name: sample-app
+    app.kubernetes.io/version: "1.0.0"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sample-app
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sample-app
+        app.kubernetes.io/version: "1.0.0"
+    spec:
+      containers:
+        - name: sample-app
+          image: nginx:latest  # BAD: using latest tag
+          ports:
+            - containerPort: 80
+          resources:
+            requests:
+              cpu: "10m"
+              memory: "16Mi"
+            limits:
+              cpu: "100m"
+              memory: "128Mi"
+
+---
+# Deployment with untagged image (should fail deny-latest-tag)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: invalid-deployment-untagged
+  namespace: sample-app-dev
+  labels:
+    app.kubernetes.io/name: sample-app
+    app.kubernetes.io/version: "1.0.0"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sample-app
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sample-app
+        app.kubernetes.io/version: "1.0.0"
+    spec:
+      containers:
+        - name: sample-app
+          image: nginx  # BAD: no tag
+          ports:
+            - containerPort: 80
+          resources:
+            requests:
+              cpu: "10m"
+              memory: "16Mi"
+            limits:
+              cpu: "100m"
+              memory: "128Mi"
+
+---
+# StatefulSet missing required labels (should fail require-labels)
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: invalid-statefulset-no-labels
+  namespace: sample-app-dev
+spec:
+  serviceName: sample-app
+  replicas: 1
+  selector:
+    matchLabels:
+      app: sample-app
+  template:
+    metadata:
+      labels:
+        app: sample-app
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:15-alpine
+          ports:
+            - containerPort: 5432
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "1Gi"
+
+---
+# Service missing required labels (should fail require-labels)
+apiVersion: v1
+kind: Service
+metadata:
+  name: invalid-service-no-labels
+  namespace: sample-app-dev
+spec:
+  selector:
+    app: sample-app
+  ports:
+    - port: 80
+      targetPort: 80
+
+---
+# ConfigMap missing required labels (should fail require-labels)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: invalid-configmap-no-labels
+  namespace: sample-app-dev
+data:
+  config.yaml: |
+    key: value
+
+---
+# CronJob with 'latest' tag (should fail deny-latest-tag)
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: invalid-cronjob-latest-tag
+  namespace: sample-app-dev
+  labels:
+    app.kubernetes.io/name: sample-app
+    app.kubernetes.io/version: "1.0.0"
+spec:
+  schedule: "0 * * * *"
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: sample-app
+            app.kubernetes.io/version: "1.0.0"
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: batch-job
+              image: busybox:latest  # BAD: using latest tag
+              command: ["echo", "hello"]
+              resources:
+                requests:
+                  cpu: "10m"
+                  memory: "16Mi"
+                limits:
+                  cpu: "50m"
+                  memory: "64Mi"
+
+---
+# DaemonSet missing resource limits (should fail require-limits)
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: invalid-daemonset-no-limits
+  namespace: sample-app-dev
+  labels:
+    app.kubernetes.io/name: sample-app
+    app.kubernetes.io/version: "1.0.0"
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sample-app
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sample-app
+        app.kubernetes.io/version: "1.0.0"
+    spec:
+      containers:
+        - name: agent
+          image: fluent/fluent-bit:2.1
+          # Missing resources entirely!
+
+---
+# Job missing required labels on pod template (should fail require-labels)
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: invalid-job-no-template-labels
+  namespace: sample-app-dev
+  labels:
+    app.kubernetes.io/name: sample-app
+    app.kubernetes.io/version: "1.0.0"
+spec:
+  template:
+    metadata:
+      labels:
+        app: sample-app  # Missing required labels on pod template
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: batch-job
+          image: busybox:1.36
+          command: ["echo", "hello"]
+          resources:
+            requests:
+              cpu: "10m"
+              memory: "16Mi"
+            limits:
+              cpu: "50m"
+              memory: "64Mi"
+
+---
+# HorizontalPodAutoscaler missing required labels (should fail require-labels)
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: invalid-hpa-no-labels
+  namespace: sample-app-dev
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: some-deployment
+  minReplicas: 1
+  maxReplicas: 3
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 80
+
+---
+# PodDisruptionBudget missing required labels (should fail require-labels)
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: invalid-pdb-no-labels
+  namespace: sample-app-dev
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: sample-app
+
+---
+# Deployment with initContainer missing resources (should fail require-limits)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: invalid-deployment-init-no-resources
+  namespace: sample-app-dev
+  labels:
+    app.kubernetes.io/name: sample-app
+    app.kubernetes.io/version: "1.0.0"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sample-app
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sample-app
+        app.kubernetes.io/version: "1.0.0"
+    spec:
+      initContainers:
+        - name: init-db
+          image: busybox:1.36
+          command: ["sh", "-c", "echo 'initializing'"]
+          # Missing resources!
+      containers:
+        - name: sample-app
+          image: nginx:1.25
+          ports:
+            - containerPort: 80
+          resources:
+            requests:
+              cpu: "10m"
+              memory: "16Mi"
+            limits:
+              cpu: "100m"
+              memory: "128Mi"

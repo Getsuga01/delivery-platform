@@ -1,0 +1,236 @@
+{{- if .Values.loki.enabled -}}
+{{- /*
+Loki for log aggregation
+*/ -}}
+{{- $fullName := include "observability.fullname" . -}}
+{{- $namespace := .Release.Namespace -}}
+{{- $labels := include "observability.labels" . | fromYaml -}}
+{{- $lokiLabels := merge $labels (dict "app.kubernetes.io/name" "loki" "app.kubernetes.io/component" "logging") -}}
+
+---
+# ServiceAccount for Loki
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $fullName }}-loki
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "observability.labels" . | nindent 4 }}
+    app.kubernetes.io/name: loki
+    app.kubernetes.io/component: logging
+---
+# ConfigMap for Loki configuration
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $fullName }}-loki-config
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "observability.labels" . | nindent 4 }}
+    app.kubernetes.io/name: loki
+    app.kubernetes.io/component: logging
+data:
+  loki.yaml: |
+    auth_enabled: {{ .Values.loki.auth_enabled }}
+    common:
+      replication_factor: {{ .Values.loki.commonConfig.replication_factor }}
+      path_prefix: /var/loki
+      storage:
+        type: filesystem
+        filesystem:
+          chunks_directory: /var/loki/chunks
+          rules_directory: /var/loki/rules
+      ring:
+        kvstore:
+          store: inmemory
+    limits_config:
+      retention_period: {{ .Values.loki.limits_config.retention_period }}
+      reject_old_samples: true
+      reject_old_samples_max_age: 168h
+    schema_config:
+      configs:
+  {{- $lokiSchema := first .Values.loki.schemaConfig.configs }}
+      - from: "{{ $lokiSchema.from }}"
+          store: {{ $lokiSchema.store }}
+          object_store: {{ $lokiSchema.object_store }}
+          schema: {{ $lokiSchema.schema }}
+          index:
+            prefix: {{ $lokiSchema.index.prefix }}
+            period: {{ $lokiSchema.index.period }}
+    server:
+      http_listen_port: 3100
+      grpc_listen_port: 9095
+      log_level: info
+    memberlist:
+      join_members:
+        - {{ $fullName }}-loki-headless.{{ $namespace }}.svc.cluster.local
+---
+# Loki StatefulSet
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $fullName }}-loki
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "observability.labels" . | nindent 4 }}
+    app.kubernetes.io/name: loki
+    app.kubernetes.io/component: logging
+spec:
+  serviceName: {{ $fullName }}-loki-headless
+  replicas: {{ .Values.loki.replicas }}
+  selector:
+    matchLabels:
+      {{- include "observability.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/name: loki
+  template:
+    metadata:
+      labels:
+        {{- include "observability.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/name: loki
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "3100"
+        prometheus.io/path: "/metrics"
+    spec:
+      serviceAccountName: {{ $fullName }}-loki
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+      containers:
+        - name: loki
+          image: "grafana/loki:3.1.0"
+          imagePullPolicy: IfNotPresent
+          args:
+            - "-config.file=/etc/loki/loki.yaml"
+            - "-target=all"
+          ports:
+            - name: http
+              containerPort: 3100
+              protocol: TCP
+            - name: grpc
+              containerPort: 9095
+              protocol: TCP
+          resources:
+            {{- toYaml .Values.loki.resources | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/loki
+              readOnly: true
+            - name: data
+              mountPath: /var/loki
+          livenessProbe:
+            httpGet:
+              path: /ready
+              port: http
+            initialDelaySeconds: 45
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 10
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $fullName }}-loki-config
+        - name: data
+          {{- if .Values.loki.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ $fullName }}-loki-data
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+---
+# Headless Service for Loki cluster communication
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullName }}-loki-headless
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "observability.labels" . | nindent 4 }}
+    app.kubernetes.io/name: loki
+    app.kubernetes.io/component: logging
+spec:
+  clusterIP: None
+  ports:
+    - name: http
+      port: 3100
+      targetPort: http
+      protocol: TCP
+    - name: grpc
+      port: 9095
+      targetPort: grpc
+      protocol: TCP
+  selector:
+    {{- include "observability.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/name: loki
+---
+# Service for Loki (Client access)
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullName }}-loki
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "observability.labels" . | nindent 4 }}
+    app.kubernetes.io/name: loki
+    app.kubernetes.io/component: logging
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 3100
+      targetPort: http
+      protocol: TCP
+    - name: grpc
+      port: 9095
+      targetPort: grpc
+      protocol: TCP
+  selector:
+    {{- include "observability.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/name: loki
+---
+# PersistentVolumeClaim for Loki data
+{{- if .Values.loki.persistence.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $fullName }}-loki-data
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "observability.labels" . | nindent 4 }}
+    app.kubernetes.io/name: loki
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: {{ .Values.loki.persistence.size }}
+{{- end -}}
+
+---
+# ServiceMonitor for Loki
+{{- if .Values.prometheus.serviceMonitors.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $fullName }}-loki
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "observability.labels" . | nindent 4 }}
+    app.kubernetes.io/name: loki
+    release: prometheus
+spec:
+  selector:
+    matchLabels:
+      {{- include "observability.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/name: loki
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 30s
+{{- end -}}
+{{- end -}}

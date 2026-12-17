@@ -1,0 +1,230 @@
+{{- if .Values.grafana.enabled -}}
+{{- /*
+Grafana with pre-configured datasources and dashboards
+*/ -}}
+{{- $fullName := include "observability.fullname" . -}}
+{{- $namespace := .Release.Namespace -}}
+{{- $labels := include "observability.labels" . | fromYaml -}}
+{{- $grafanaLabels := merge $labels (dict "app.kubernetes.io/name" "grafana" "app.kubernetes.io/component" "visualization") -}}
+
+---
+# ServiceAccount for Grafana
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $fullName }}-grafana
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "observability.labels" $ | nindent 4 }}
+    app.kubernetes.io/name: grafana
+    app.kubernetes.io/component: visualization
+---
+# ConfigMap for Grafana datasources
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $fullName }}-grafana-datasources
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "observability.labels" $ | nindent 4 }}
+    app.kubernetes.io/name: grafana
+    app.kubernetes.io/component: visualization
+data:
+  datasources.yaml: |
+{{ (index .Values.grafana.datasources "datasources.yaml") | toYaml | indent 4 }}
+---
+# ConfigMap for Grafana dashboard providers
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $fullName }}-grafana-dashboard-providers
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "observability.labels" $ | nindent 4 }}
+    app.kubernetes.io/name: grafana
+    app.kubernetes.io/component: visualization
+data:
+  dashboardproviders.yaml: |
+{{ (index .Values.grafana.dashboardProviders "dashboardproviders.yaml") | toYaml | indent 4 }}
+---
+# ConfigMaps for Grafana dashboards
+{{- range $name, $dashboard := .Values.grafana.dashboards.default }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $fullName }}-grafana-dashboard-{{ $name }}
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "observability.labels" $ | nindent 4 }}
+    app.kubernetes.io/name: grafana
+    app.kubernetes.io/component: visualization
+    grafana_dashboard: "1"
+  annotations:
+    grafana_folder: "Delivery Platform"
+data:
+  {{ $name }}.json: |
+{{ $dashboard.json | indent 4 }}
+{{- end }}
+---
+# Grafana Deployment
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullName }}-grafana
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "observability.labels" $ | nindent 4 }}
+    app.kubernetes.io/name: grafana
+    app.kubernetes.io/component: visualization
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "observability.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/name: grafana
+  template:
+    metadata:
+      labels:
+        {{- include "observability.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/name: grafana
+    spec:
+      serviceAccountName: {{ $fullName }}-grafana
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 472
+        fsGroup: 472
+      containers:
+        - name: grafana
+          image: "grafana/grafana:11.1.0"
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 3000
+              protocol: TCP
+          env:
+            - name: GF_SECURITY_ADMIN_USER
+              value: {{ .Values.grafana.adminUser }}
+            - name: GF_SECURITY_ADMIN_PASSWORD
+              value: {{ .Values.grafana.adminPassword }}
+            - name: GF_USERS_ALLOW_SIGN_UP
+              value: "false"
+            - name: GF_SERVER_ROOT_URL
+              value: "%(protocol)s://%(domain)s:%(http_port)s/"
+          resources:
+            {{- toYaml .Values.grafana.resources | nindent 12 }}
+          volumeMounts:
+            - name: datasources
+              mountPath: /etc/grafana/provisioning/datasources
+              readOnly: true
+            - name: dashboard-providers
+              mountPath: /etc/grafana/provisioning/dashboards
+              readOnly: true
+            - name: dashboards
+              mountPath: /var/lib/grafana/dashboards
+              readOnly: true
+            {{- if .Values.grafana.persistence.enabled }}
+            - name: data
+              mountPath: /var/lib/grafana
+            {{- end }}
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+      volumes:
+        - name: datasources
+          configMap:
+            name: {{ $fullName }}-grafana-datasources
+        - name: dashboard-providers
+          configMap:
+            name: {{ $fullName }}-grafana-dashboard-providers
+        - name: dashboards
+          {{- if gt (len .Values.grafana.dashboards.default) 0 }}
+          projected:
+            sources:
+{{- range $name, $dashboard := .Values.grafana.dashboards.default }}
+              - configMap:
+                  name: {{ $fullName }}-grafana-dashboard-{{ $name }}
+                  items:
+                    - key: {{ $name }}.json
+                      path: default/{{ $name }}.json
+{{- end }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        {{- if .Values.grafana.persistence.enabled }}
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ $fullName }}-grafana-data
+        {{- end }}
+---
+# PersistentVolumeClaim for Grafana data
+{{- if .Values.grafana.persistence.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $fullName }}-grafana-data
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "observability.labels" $ | nindent 4 }}
+    app.kubernetes.io/name: grafana
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: {{ .Values.grafana.persistence.size }}
+{{- end -}}
+
+---
+# Service for Grafana
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullName }}-grafana
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "observability.labels" $ | nindent 4 }}
+    app.kubernetes.io/name: grafana
+    app.kubernetes.io/component: visualization
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http
+      protocol: TCP
+  selector:
+    {{- include "observability.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/name: grafana
+---
+# ServiceMonitor for Grafana
+{{- if .Values.prometheus.serviceMonitors.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $fullName }}-grafana
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "observability.labels" $ | nindent 4 }}
+    app.kubernetes.io/name: grafana
+    release: prometheus
+spec:
+  selector:
+    matchLabels:
+      {{- include "observability.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/name: grafana
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 30s
+{{- end -}}
+{{- end -}}

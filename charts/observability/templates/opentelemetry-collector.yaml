@@ -1,0 +1,160 @@
+{{- if (index .Values "opentelemetry-collector").enabled }}
+{{- $fullName := include "observability.fullname" . }}
+{{- $namespace := .Release.Namespace }}
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $fullName }}-otel-collector
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "observability.labels" . | nindent 4 }}
+    app.kubernetes.io/name: opentelemetry-collector
+    app.kubernetes.io/component: collector
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $fullName }}-otel-collector-config
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "observability.labels" . | nindent 4 }}
+    app.kubernetes.io/name: opentelemetry-collector
+    app.kubernetes.io/component: collector
+data:
+  otel-collector-config.yaml: |
+{{ (index .Values "opentelemetry-collector").config | indent 4 }}
+
+---
+{{- if (index .Values "opentelemetry-collector").deployment.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullName }}-otel-collector
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "observability.labels" . | nindent 4 }}
+    app.kubernetes.io/name: opentelemetry-collector
+    app.kubernetes.io/component: collector
+spec:
+  replicas: {{ (index .Values "opentelemetry-collector").deployment.replicas }}
+  selector:
+    matchLabels:
+      {{- include "observability.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/name: opentelemetry-collector
+      app.kubernetes.io/component: collector
+  template:
+    metadata:
+      labels:
+        {{- include "observability.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/name: opentelemetry-collector
+        app.kubernetes.io/component: collector
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8889"
+        prometheus.io/path: "/metrics"
+    spec:
+      serviceAccountName: {{ $fullName }}-otel-collector
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+      containers:
+        - name: otel-collector
+          image: "otel/opentelemetry-collector-contrib:0.112.0"
+          imagePullPolicy: IfNotPresent
+          command: ["/otelcol-contrib", "--config=/conf/otel-collector-config.yaml"]
+          ports:
+            - name: otlp-grpc
+              containerPort: {{ index (index .Values "opentelemetry-collector").ports "otlp-grpc" }}
+              protocol: TCP
+            - name: otlp-http
+              containerPort: {{ index (index .Values "opentelemetry-collector").ports "otlp-http" }}
+              protocol: TCP
+            - name: prometheus
+              containerPort: {{ index (index .Values "opentelemetry-collector").ports "prometheus" }}
+              protocol: TCP
+          resources:
+            {{- toYaml (index .Values "opentelemetry-collector").resources | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /conf
+              readOnly: true
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 13133
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 13133
+            initialDelaySeconds: 5
+            periodSeconds: 10
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $fullName }}-otel-collector-config
+            items:
+              - key: otel-collector-config.yaml
+                path: otel-collector-config.yaml
+{{- end }}
+
+---
+# Service for OTel Collector (cluster IP for internal access)
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullName }}-otel-collector
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "observability.labels" . | nindent 4 }}
+    app.kubernetes.io/name: opentelemetry-collector
+    app.kubernetes.io/component: collector
+spec:
+  type: ClusterIP
+  ports:
+    - name: otlp-grpc
+      port: {{ index (index .Values "opentelemetry-collector").ports "otlp-grpc" }}
+      targetPort: otlp-grpc
+      protocol: TCP
+    - name: otlp-http
+      port: {{ index (index .Values "opentelemetry-collector").ports "otlp-http" }}
+      targetPort: otlp-http
+      protocol: TCP
+    - name: prometheus
+      port: {{ index (index .Values "opentelemetry-collector").ports "prometheus" }}
+      targetPort: prometheus
+      protocol: TCP
+  selector:
+    {{- include "observability.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/name: opentelemetry-collector
+    app.kubernetes.io/component: collector
+
+---
+# ServiceMonitor for OTel Collector metrics
+{{- if .Values.prometheus.serviceMonitors.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $fullName }}-otel-collector
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "observability.labels" . | nindent 4 }}
+    app.kubernetes.io/name: opentelemetry-collector
+    release: prometheus
+spec:
+  selector:
+    matchLabels:
+      {{- include "observability.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/name: opentelemetry-collector
+  endpoints:
+    - port: prometheus
+      path: /metrics
+      interval: 30s
+{{- end }}
+
+{{- end }}

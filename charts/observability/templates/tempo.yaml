@@ -1,0 +1,267 @@
+{{- if .Values.tempo.enabled -}}
+{{- /*
+Tempo for distributed tracing
+*/ -}}
+{{- $fullName := include "observability.fullname" . -}}
+{{- $namespace := .Release.Namespace -}}
+{{- $labels := include "observability.labels" . | fromYaml -}}
+{{- $tempoLabels := merge $labels (dict "app.kubernetes.io/name" "tempo" "app.kubernetes.io/component" "tracing") -}}
+
+---
+# ServiceAccount for Tempo
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $fullName }}-tempo
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "observability.labels" . | nindent 4 }}
+    app.kubernetes.io/name: tempo
+    app.kubernetes.io/component: tracing
+---
+# ConfigMap for Tempo configuration
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $fullName }}-tempo-config
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "observability.labels" . | nindent 4 }}
+    app.kubernetes.io/name: tempo
+    app.kubernetes.io/component: tracing
+data:
+  tempo.yaml: |
+    auth_enabled: {{ .Values.tempo.auth_enabled }}
+    common:
+      replication_factor: {{ .Values.tempo.commonConfig.replication_factor }}
+      storage:
+        trace:
+          backend: {{ .Values.tempo.storage.trace.backend }}
+          local:
+            path: {{ .Values.tempo.storage.trace.local.path }}
+      ring:
+        kvstore:
+          store: inmemory
+    limits_config:
+      retention_period: {{ .Values.tempo.limits_config.retention_period }}
+      reject_old_spans: true
+    schema_config:
+      configs:
+  {{- $tempoSchema := first .Values.tempo.schemaConfig.configs }}
+      - from: "{{ $tempoSchema.from }}"
+          store: {{ $tempoSchema.store }}
+          object_store: {{ $tempoSchema.object_store }}
+          schema: {{ $tempoSchema.schema }}
+          index:
+            prefix: {{ $tempoSchema.index.prefix }}
+            period: {{ $tempoSchema.index.period }}
+    server:
+      http_listen_port: 3200
+      grpc_listen_port: 9095
+      log_level: info
+    memberlist:
+      join_members:
+        - {{ $fullName }}-tempo-headless.{{ $namespace }}.svc.cluster.local
+---
+# Tempo StatefulSet
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $fullName }}-tempo
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "observability.labels" . | nindent 4 }}
+    app.kubernetes.io/name: tempo
+    app.kubernetes.io/component: tracing
+spec:
+  serviceName: {{ $fullName }}-tempo-headless
+  replicas: {{ .Values.tempo.replicas }}
+  selector:
+    matchLabels:
+      {{- include "observability.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/name: tempo
+  template:
+    metadata:
+      labels:
+        {{- include "observability.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/name: tempo
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "3200"
+        prometheus.io/path: "/metrics"
+    spec:
+      serviceAccountName: {{ $fullName }}-tempo
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+      containers:
+        - name: tempo
+          image: "grafana/tempo:2.5.0"
+          imagePullPolicy: IfNotPresent
+          args:
+            - "-config.file=/etc/tempo/tempo.yaml"
+            - "-target=all"
+          ports:
+            - name: http
+              containerPort: 3200
+              protocol: TCP
+            - name: grpc
+              containerPort: 9095
+              protocol: TCP
+            - name: otlp-grpc
+              containerPort: 4317
+              protocol: TCP
+            - name: otlp-http
+              containerPort: 4318
+              protocol: TCP
+            - name: zipkin
+              containerPort: 9411
+              protocol: TCP
+          resources:
+            {{- toYaml .Values.tempo.resources | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/tempo
+              readOnly: true
+            - name: data
+              mountPath: /var/tempo
+          livenessProbe:
+            httpGet:
+              path: /ready
+              port: http
+            initialDelaySeconds: 45
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 10
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $fullName }}-tempo-config
+        - name: data
+          {{- if .Values.tempo.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ $fullName }}-tempo-data
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+---
+# Headless Service for Tempo cluster communication
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullName }}-tempo-headless
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "observability.labels" . | nindent 4 }}
+    app.kubernetes.io/name: tempo
+    app.kubernetes.io/component: tracing
+spec:
+  clusterIP: None
+  ports:
+    - name: http
+      port: 3200
+      targetPort: http
+      protocol: TCP
+    - name: grpc
+      port: 9095
+      targetPort: grpc
+      protocol: TCP
+    - name: otlp-grpc
+      port: 4317
+      targetPort: otlp-grpc
+      protocol: TCP
+    - name: otlp-http
+      port: 4318
+      targetPort: otlp-http
+      protocol: TCP
+    - name: zipkin
+      port: 9411
+      targetPort: zipkin
+      protocol: TCP
+  selector:
+    {{- include "observability.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/name: tempo
+---
+# Service for Tempo (Client access)
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullName }}-tempo
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "observability.labels" . | nindent 4 }}
+    app.kubernetes.io/name: tempo
+    app.kubernetes.io/component: tracing
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 3200
+      targetPort: http
+      protocol: TCP
+    - name: grpc
+      port: 9095
+      targetPort: grpc
+      protocol: TCP
+    - name: otlp-grpc
+      port: 4317
+      targetPort: otlp-grpc
+      protocol: TCP
+    - name: otlp-http
+      port: 4318
+      targetPort: otlp-http
+      protocol: TCP
+    - name: zipkin
+      port: 9411
+      targetPort: zipkin
+      protocol: TCP
+  selector:
+    {{- include "observability.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/name: tempo
+---
+# PersistentVolumeClaim for Tempo data
+{{- if .Values.tempo.persistence.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $fullName }}-tempo-data
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "observability.labels" . | nindent 4 }}
+    app.kubernetes.io/name: tempo
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: {{ .Values.tempo.persistence.size }}
+{{- end -}}
+
+---
+# ServiceMonitor for Tempo
+{{- if .Values.tempo.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $fullName }}-tempo
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "observability.labels" . | nindent 4 }}
+    app.kubernetes.io/name: tempo
+    release: prometheus
+spec:
+  selector:
+    matchLabels:
+      {{- include "observability.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/name: tempo
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 30s
+{{- end -}}
+{{- end -}}

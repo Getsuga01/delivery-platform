@@ -1,0 +1,168 @@
+# OpenTelemetry Collector Configuration
+# This file is used by the OTel Collector deployment in the observability chart
+# It can also be used standalone for local development
+
+receivers:
+  # OTLP receiver for traces, metrics, and logs
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+  # Prometheus receiver for scraping metrics
+  prometheus:
+    config:
+      scrape_configs:
+        - job_name: 'opentelemetry-collector'
+          static_configs:
+            - targets: ['localhost:8888']
+
+        - job_name: 'kubernetes-pods'
+          kubernetes_sd_configs:
+            - role: pod
+          relabel_configs:
+            - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+              action: keep
+              regex: true
+            - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path]
+              action: replace
+              target_label: __metrics_path__
+              regex: (.+)
+            - source_labels: [__address__, __meta_kubernetes_pod_annotation_prometheus_io_port]
+              action: replace
+              regex: ([^:]+)(?::\d+)?;(\d+)
+              replacement: $1:$2
+              target_label: __address__
+            - action: labelmap
+              regex: __meta_kubernetes_pod_label_(.+)
+
+        - job_name: 'kubernetes-services'
+          kubernetes_sd_configs:
+            - role: service
+          relabel_configs:
+            - source_labels: [__meta_kubernetes_service_annotation_prometheus_io_scrape]
+              action: keep
+              regex: true
+            - source_labels: [__meta_kubernetes_service_annotation_prometheus_io_path]
+              action: replace
+              target_label: __metrics_path__
+              regex: (.+)
+            - source_labels: [__address__, __meta_kubernetes_service_annotation_prometheus_io_port]
+              action: replace
+              regex: ([^:]+)(?::\d+)?;(\d+)
+              replacement: $1:$2
+              target_label: __address__
+            - action: labelmap
+              regex: __meta_kubernetes_service_label_(.+)
+
+processors:
+  # Batch processor to batch spans/metrics/logs before exporting
+  batch:
+    timeout: 10s
+    send_batch_size: 1024
+    send_batch_max_size: 2048
+
+  # Memory limiter to prevent OOM
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 512
+    spike_limit_mib: 128
+
+  # Resource processor to add common attributes
+  resource:
+    attributes:
+      - key: "deployment.environment"
+        value: "local"
+        action: "upsert"
+      - key: "cluster.name"
+        value: "delivery-platform"
+        action: "upsert"
+      - key: "service.version"
+        value: "1.0.0"
+        action: "upsert"
+
+  # Tail sampling for traces (optional, can be enabled for production)
+  # tail_sampling:
+  #   decision_wait: 30s
+  #   num_traces: 50000
+  #   expected_new_traces_per_sec: 1000
+  #   policies:
+  #     - name: errors-policy
+  #       type: string_attribute
+  #       string_attribute:
+  #         key: "http.status_code"
+  #         values: ["500", "502", "503", "504"]
+  #     - name: latency-policy
+  #       type: latency
+  #       latency:
+  #         threshold_ms: 500
+  #     - name: probabilistic-policy
+  #       type: probabilistic
+  #       probabilistic:
+  #         sampling_percentage: 10
+
+exporters:
+  # OTLP exporter to Tempo for traces
+  otlp:
+    endpoint: "tempo:4317"
+    tls:
+      insecure: true
+
+  # Prometheus exporter for metrics (scraped by Prometheus)
+  prometheus:
+    endpoint: "0.0.0.0:8889"
+    namespace: "otel"
+    const_labels:
+      cluster: "delivery-platform"
+
+  # Loki exporter for logs
+  loki:
+    endpoint: "http://loki:3100/loki/api/v1/push"
+    labels:
+      resource:
+        - key: "service.name"
+          action: "insert"
+        - key: "service.namespace"
+          action: "insert"
+        - key: "deployment.environment"
+          action: "insert"
+
+  # Debug exporter for troubleshooting
+  # debug:
+  #   verbosity: detailed
+
+service:
+  pipelines:
+    # Traces pipeline: OTLP -> batch -> Tempo
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, batch, resource]
+      exporters: [otlp]
+
+    # Metrics pipeline: OTLP + Prometheus -> batch -> Prometheus exporter
+    metrics:
+      receivers: [otlp, prometheus]
+      processors: [memory_limiter, batch, resource]
+      exporters: [prometheus]
+
+    # Logs pipeline: OTLP -> batch -> Loki
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, batch, resource]
+      exporters: [loki]
+
+  # Extensions
+  extensions:
+    health_check: {}
+    pprof: {}
+    zpages: {}
+
+  # Telemetry for the collector itself
+  telemetry:
+    logs:
+      level: "info"
+    metrics:
+      level: "detailed"
+      address: "0.0.0.0:8888"

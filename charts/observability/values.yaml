@@ -1,0 +1,535 @@
+# Default values for observability stack
+# This chart deploys: OpenTelemetry Collector, Prometheus, Grafana, Loki, Tempo
+
+chart:
+  name: observability
+  version: "0.1.0"
+  appVersion: "1.0.0"
+
+global:
+  # Global namespace for all observability components
+  namespace: observability
+  # Common labels for all resources
+  labels:
+    app.kubernetes.io/part-of: delivery-platform
+    app.kubernetes.io/managed-by: Helm
+
+# OpenTelemetry Collector configuration
+opentelemetry-collector:
+  enabled: true
+  mode: daemonset
+  # Also deploy as deployment for cluster-wide receiver
+  deployment:
+    enabled: true
+    replicas: 1
+  config: |
+    receivers:
+      otlp:
+        protocols:
+          grpc:
+            endpoint: 0.0.0.0:4317
+          http:
+            endpoint: 0.0.0.0:4318
+      prometheus:
+        config:
+          scrape_configs:
+            - job_name: 'opentelemetry-collector'
+              static_configs:
+                - targets: ['localhost:8888']
+            - job_name: 'kubernetes-pods'
+              kubernetes_sd_configs:
+                - role: pod
+              relabel_configs:
+                - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+                  action: keep
+                  regex: true
+                - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path]
+                  action: replace
+                  target_label: __metrics_path__
+                  regex: (.+)
+                - source_labels: [__address__, __meta_kubernetes_pod_annotation_prometheus_io_port]
+                  action: replace
+                  regex: ([^:]+)(?::\d+)?;(\d+)
+                  replacement: $1:$2
+                  target_label: __address__
+                - action: labelmap
+                  regex: __meta_kubernetes_pod_label_(.+)
+            - job_name: 'kubernetes-services'
+              kubernetes_sd_configs:
+                - role: service
+              relabel_configs:
+                - source_labels: [__meta_kubernetes_service_annotation_prometheus_io_scrape]
+                  action: keep
+                  regex: true
+                - source_labels: [__meta_kubernetes_service_annotation_prometheus_io_path]
+                  action: replace
+                  target_label: __metrics_path__
+                  regex: (.+)
+                - source_labels: [__address__, __meta_kubernetes_service_annotation_prometheus_io_port]
+                  action: replace
+                  regex: ([^:]+)(?::\d+)?;(\d+)
+                  replacement: $1:$2
+                  target_label: __address__
+                - action: labelmap
+                  regex: __meta_kubernetes_service_label_(.+)
+    processors:
+      batch:
+        timeout: 10s
+        send_batch_size: 1024
+      memory_limiter:
+        check_interval: 1s
+        limit_mib: 512
+        spike_limit_mib: 128
+      resource:
+        attributes:
+          - key: "deployment.environment"
+            value: "local"
+            action: "upsert"
+          - key: "cluster.name"
+            value: "delivery-platform"
+            action: "upsert"
+    exporters:
+      otlp:
+        endpoint: "tempo:4317"
+        tls:
+          insecure: true
+      prometheus:
+        endpoint: "0.0.0.0:8889"
+        namespace: "otel"
+      loki:
+        endpoint: "http://loki:3100/loki/api/v1/push"
+        labels:
+          resource:
+            - key: "service.name"
+              action: "insert"
+            - key: "service.namespace"
+              action: "insert"
+    service:
+      pipelines:
+        traces:
+          receivers: [otlp]
+          processors: [memory_limiter, batch, resource]
+          exporters: [otlp]
+        metrics:
+          receivers: [otlp, prometheus]
+          processors: [memory_limiter, batch, resource]
+          exporters: [prometheus]
+        logs:
+          receivers: [otlp]
+          processors: [memory_limiter, batch, resource]
+          exporters: [loki]
+  ports:
+    otlp-grpc: 4317
+    otlp-http: 4318
+    prometheus: 8889
+  resources:
+    limits:
+      cpu: 500m
+      memory: 512Mi
+    requests:
+      cpu: 100m
+      memory: 128Mi
+  serviceAccount:
+    create: true
+  rbac:
+    create: true
+
+# Prometheus configuration
+prometheus:
+  enabled: true
+  server:
+    enabled: true
+    retention: 15d
+    retentionSize: 10GB
+    persistentVolume:
+      enabled: true
+      size: 20Gi
+    resources:
+      limits:
+        cpu: 1000m
+        memory: 2Gi
+      requests:
+        cpu: 250m
+        memory: 512Mi
+    global:
+      scrape_interval: 30s
+      evaluation_interval: 30s
+    scrapeConfigs:
+      - job_name: 'prometheus'
+        static_configs:
+          - targets: ['localhost:9090']
+      - job_name: 'kubernetes-apiservers'
+        kubernetes_sd_configs:
+          - role: endpoints
+        scheme: https
+        tls_config:
+          ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+        bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_namespace, __meta_kubernetes_service_name, __meta_kubernetes_endpoint_port_name]
+            action: keep
+            regex: default;kubernetes;https
+      - job_name: 'kubernetes-nodes'
+        kubernetes_sd_configs:
+          - role: node
+        scheme: https
+        tls_config:
+          ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+        bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+        relabel_configs:
+          - action: labelmap
+            regex: __meta_kubernetes_node_label_(.+)
+      - job_name: 'kubernetes-pods'
+        kubernetes_sd_configs:
+          - role: pod
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+            action: keep
+            regex: true
+          - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path]
+            action: replace
+            target_label: __metrics_path__
+            regex: (.+)
+          - source_labels: [__address__, __meta_kubernetes_pod_annotation_prometheus_io_port]
+            action: replace
+            regex: ([^:]+)(?::\d+)?;(\d+)
+            replacement: $1:$2
+            target_label: __address__
+          - action: labelmap
+            regex: __meta_kubernetes_pod_label_(.+)
+          - source_labels: [__meta_kubernetes_namespace]
+            action: replace
+            target_label: kubernetes_namespace
+          - source_labels: [__meta_kubernetes_pod_name]
+            action: replace
+            target_label: kubernetes_pod_name
+      - job_name: 'kubernetes-services'
+        kubernetes_sd_configs:
+          - role: service
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_service_annotation_prometheus_io_scrape]
+            action: keep
+            regex: true
+          - source_labels: [__meta_kubernetes_service_annotation_prometheus_io_path]
+            action: replace
+            target_label: __metrics_path__
+            regex: (.+)
+          - source_labels: [__address__, __meta_kubernetes_service_annotation_prometheus_io_port]
+            action: replace
+            regex: ([^:]+)(?::\d+)?;(\d+)
+            replacement: $1:$2
+            target_label: __address__
+          - action: labelmap
+            regex: __meta_kubernetes_service_label_(.+)
+          - source_labels: [__meta_kubernetes_namespace]
+            action: replace
+            target_label: kubernetes_namespace
+      - job_name: 'opentelemetry-collector'
+        static_configs:
+          - targets: ['opentelemetry-collector:8889']
+      - job_name: 'tempo'
+        static_configs:
+          - targets: ['tempo:3200']
+      - job_name: 'loki'
+        static_configs:
+          - targets: ['loki:3100']
+      - job_name: 'grafana'
+        static_configs:
+          - targets: ['grafana:3000']
+    extraArgs:
+      - '--storage.tsdb.retention.time=15d'
+      - '--storage.tsdb.retention.size=10GB'
+      - '--web.enable-lifecycle'
+      - '--web.enable-admin-api'
+  alertmanager:
+    enabled: false
+  pushgateway:
+    enabled: false
+  nodeExporter:
+    enabled: true
+  kubeStateMetrics:
+    enabled: true
+  serviceMonitors:
+    enabled: true
+  podMonitors:
+    enabled: true
+
+# Grafana configuration
+grafana:
+  enabled: true
+  adminUser: admin
+  adminPassword: admin
+  persistence:
+    enabled: true
+    size: 5Gi
+  resources:
+    limits:
+      cpu: 500m
+      memory: 512Mi
+    requests:
+      cpu: 100m
+      memory: 128Mi
+  datasources:
+    datasources.yaml:
+      apiVersion: 1
+      datasources:
+        - name: Prometheus
+          type: prometheus
+          url: http://prometheus-server:80
+          access: proxy
+          isDefault: true
+          editable: false
+        - name: Loki
+          type: loki
+          url: http://loki:3100
+          access: proxy
+          editable: false
+        - name: Tempo
+          type: tempo
+          url: http://tempo:3200
+          access: proxy
+          editable: false
+  dashboardProviders:
+    dashboardproviders.yaml:
+      apiVersion: 1
+      providers:
+        - name: 'Default'
+          orgId: 1
+          folder: 'Delivery Platform'
+          type: file
+          disableDeletion: false
+          updateIntervalSeconds: 10
+          allowUiUpdates: true
+          options:
+            path: /var/lib/grafana/dashboards/default
+  dashboards:
+    default:
+      delivery-platform-overview:
+        json: |
+          {
+            "dashboard": {
+              "title": "Delivery Platform Overview",
+              "uid": "delivery-platform-overview",
+              "tags": ["delivery-platform", "overview"],
+              "timezone": "browser",
+              "schemaVersion": 38,
+              "version": 1,
+              "refresh": "30s",
+              "panels": [
+                {
+                  "id": 1,
+                  "title": "Request Rate (req/s)",
+                  "type": "graph",
+                  "datasource": "Prometheus",
+                  "targets": [
+                    {
+                      "expr": "sum(rate(http_requests_total[5m])) by (service, method, path)",
+                      "legendFormat": "{{service}} {{method}} {{path}}"
+                    }
+                  ],
+                  "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8}
+                },
+                {
+                  "id": 2,
+                  "title": "Error Rate (5xx)",
+                  "type": "graph",
+                  "datasource": "Prometheus",
+                  "targets": [
+                    {
+                      "expr": "sum(rate(http_requests_total{status=~\"5..\"}[5m])) by (service)",
+                      "legendFormat": "{{service}} 5xx"
+                    }
+                  ],
+                  "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8}
+                },
+                {
+                  "id": 3,
+                  "title": "Request Latency (p95)",
+                  "type": "graph",
+                  "datasource": "Prometheus",
+                  "targets": [
+                    {
+                      "expr": "histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[5m])) by (le, service))",
+                      "legendFormat": "{{service}} p95"
+                    }
+                  ],
+                  "gridPos": {"x": 0, "y": 8, "w": 12, "h": 8}
+                },
+                {
+                  "id": 4,
+                  "title": "Active Traces",
+                  "type": "graph",
+                  "datasource": "Tempo",
+                  "targets": [
+                    {
+                      "expr": "count(tempo_spanmetrics_calls_total)",
+                      "legendFormat": "Active Spans"
+                    }
+                  ],
+                  "gridPos": {"x": 12, "y": 8, "w": 12, "h": 8}
+                },
+                {
+                  "id": 5,
+                  "title": "Log Volume",
+                  "type": "graph",
+                  "datasource": "Loki",
+                  "targets": [
+                    {
+                      "expr": "sum(rate({job=~\".+\\"} |= \"\" [5m])) by (namespace, app)",
+                      "legendFormat": "{{namespace}}/{{app}}"
+                    }
+                  ],
+                  "gridPos": {"x": 0, "y": 16, "w": 12, "h": 8}
+                },
+                {
+                  "id": 6,
+                  "title": "Pod Restart Count",
+                  "type": "graph",
+                  "datasource": "Prometheus",
+                  "targets": [
+                    {
+                      "expr": "kube_pod_container_status_restarts_total",
+                      "legendFormat": "{{namespace}}/{{pod}}/{{container}}"
+                    }
+                  ],
+                  "gridPos": {"x": 12, "y": 16, "w": 12, "h": 8}
+                }
+              ]
+            },
+            "overwrite": true
+          }
+      kubernetes-cluster:
+        json: |
+          {
+            "dashboard": {
+              "title": "Kubernetes Cluster",
+              "uid": "kubernetes-cluster",
+              "tags": ["delivery-platform", "kubernetes"],
+              "timezone": "browser",
+              "schemaVersion": 38,
+              "version": 1,
+              "refresh": "30s",
+              "panels": [
+                {
+                  "id": 1,
+                  "title": "Cluster CPU Usage",
+                  "type": "graph",
+                  "datasource": "Prometheus",
+                  "targets": [
+                    {
+                      "expr": "sum(rate(container_cpu_usage_seconds_total{container!=\"\"}[5m])) by (pod, namespace)",
+                      "legendFormat": "{{namespace}}/{{pod}}"
+                    }
+                  ],
+                  "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8}
+                },
+                {
+                  "id": 2,
+                  "title": "Cluster Memory Usage",
+                  "type": "graph",
+                  "datasource": "Prometheus",
+                  "targets": [
+                    {
+                      "expr": "sum(container_memory_working_set_bytes{container!=\"\"}) by (pod, namespace)",
+                      "legendFormat": "{{namespace}}/{{pod}}"
+                    }
+                  ],
+                  "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8}
+                },
+                {
+                  "id": 3,
+                  "title": "Pod Status",
+                  "type": "stat",
+                  "datasource": "Prometheus",
+                  "targets": [
+                    {
+                      "expr": "kube_pod_status_phase{phase=\"Running\"}",
+                      "legendFormat": "Running"
+                    },
+                    {
+                      "expr": "kube_pod_status_phase{phase=\"Pending\"}",
+                      "legendFormat": "Pending"
+                    },
+                    {
+                      "expr": "kube_pod_status_phase{phase=\"Failed\"}",
+                      "legendFormat": "Failed"
+                    }
+                  ],
+                  "gridPos": {"x": 0, "y": 8, "w": 12, "h": 8}
+                }
+              ]
+            },
+            "overwrite": true
+          }
+
+# Loki configuration
+loki:
+  enabled: true
+  auth_enabled: false
+  commonConfig:
+    replication_factor: 1
+  limits_config:
+    retention_period: 168h
+  storage:
+    type: filesystem
+    filesystem:
+      chunks_directory: /var/loki/chunks
+      rules_directory: /var/loki/rules
+  schemaConfig:
+    configs:
+      - from: "2024-01-01"
+        store: boltdb-shipper
+        object_store: filesystem
+        schema: v11
+        index:
+          prefix: index_
+          period: 24h
+  deploymentMode: SingleBinary
+  replicas: 1
+  resources:
+    limits:
+      cpu: 500m
+      memory: 1Gi
+    requests:
+      cpu: 100m
+      memory: 256Mi
+  persistence:
+    enabled: true
+    size: 10Gi
+
+# Tempo configuration
+tempo:
+  enabled: true
+  auth_enabled: false
+  commonConfig:
+    replication_factor: 1
+  limits_config:
+    retention_period: 168h
+  storage:
+    trace:
+      backend: local
+      local:
+        path: /var/tempo/traces
+  schemaConfig:
+    configs:
+      - from: "2024-01-01"
+        store: boltdb-shipper
+        object_store: filesystem
+        schema: v11
+        index:
+          prefix: index_
+          period: 24h
+  deploymentMode: SingleBinary
+  replicas: 1
+  resources:
+    limits:
+      cpu: 500m
+      memory: 1Gi
+    requests:
+      cpu: 100m
+      memory: 256Mi
+  persistence:
+    enabled: true
+    size: 10Gi
+  serviceMonitor:
+    enabled: true

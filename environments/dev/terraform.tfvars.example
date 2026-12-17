@@ -1,0 +1,16 @@
+# Development Environment Configuration
+# Copy this file to terraform.tfvars and fill in your values
+# NEVER commit terraform.tfvars with real values to git
+
+# Kubernetes Configuration
+kubeconfig_path      = "~/.kube/config"
+enable_cloud_cluster = false
+cloud_provider       = ""
+region               = "local"
+
+# Cluster Configuration (used only if enable_cloud_cluster = true)
+instance_type = "t3.small"
+node_count    = 1
+
+# Environment
+environment = "dev"
